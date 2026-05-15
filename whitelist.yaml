@@ -1,6 +1,6 @@
 - name: Manage Rspamd Domain Whitelisting
   become: true
-  hosts: localhost
+  hosts: rspamd
   gather_facts: false
 
   tasks:
