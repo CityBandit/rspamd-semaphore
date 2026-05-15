@@ -1,0 +1,47 @@
+- name: Manage Rspamd Domain Whitelisting
+  become: true
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Deploy the domain whitelist map file
+      ansible.builtin.template:
+        src: "whitelist.map.j2"
+        dest: "/etc/rspamd/local.d/whitelist_domains.map"
+        owner: _rspamd
+        group: _rspamd
+        mode: 0644
+      notify: reload_rspamd
+
+    - name: Configure the multimap configuraton file
+      ansible.builtin.copy:
+        dest: "/etc/rspamd/local.d/multimap.conf"
+        owner: _rspamd
+        group: _rspamd
+        mode: 0644
+        content: |
+          # Multimap rules
+          LOCAL_WL_DOMAIN {
+              type = "from";
+              filter = "email:domain";
+              map = "${LOCAL_CONFDIR}/local.d/whitelist_domains.map";
+              symbol = "LOCAL_WL_DOMAIN";
+              score = -15.0;
+              description = "A domain whitelist managed by Semaphore";
+          }
+      notify: reload_rspamd
+
+    - name: Test Rspamd configuration syntax before reloading
+      ansible.builtin.command: rspamadm configtest
+      register: config_check
+      changed_when: false
+      failed_when: "'error' in config_check.stderr or config_check.rc != 0"
+      notify: reload_rspamd
+
+
+  handlers:
+    - name: reload_rspamd
+      ansible.builtin.service:
+        name: rspamd
+        state: reloaded
+

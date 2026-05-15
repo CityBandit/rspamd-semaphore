@@ -1,0 +1,5 @@
+# These will be read from semaphore
+
+{% for domain in whitelisted_domains | default([]) %}
+{{ domain }}
+{% endfor %}
