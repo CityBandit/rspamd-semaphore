@@ -1,0 +1,105 @@
+- name: Install and Configure Rspamd
+  hosts: rspamd
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+  - name: Update the package index
+    ansible.builtin.apt:
+      update_cache: true
+      cache_valid_time: 3600
+      upgrade: true
+
+  tasks:
+  - name: Ensure keyrings directory exists
+    ansible.builtin.file:
+      dest: /etc/apt/keyrings
+      state: directory
+      mode: "0755"
+
+  - name: Download the Rspamd GPG key
+    ansible.builtin.get_url:
+      url: "https://rspamd.com/apt-stable/gpg.key"
+      dest: "/etc/apt/keyrings/rspamd.asc"
+      mode: "0644"
+
+  - name: Add the Rspamd repository
+    ansible.builtin.apt_repository:
+      repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/rspamd.asc] https://rspamd.com/apt-stable/ {{ ansible_distribution_release }} main"
+      state: present
+      update_cache: true
+
+  - name: Install Rspamd and Redis-Server
+    ansible.builtin.apt:
+      name:
+      - rspamd
+      - redis-server
+      state: present
+
+  - name: Generate Rspamd password hash dynamically
+    ansible.builtin.command: rspamadm pw -p "{{ passphrase }}"
+    register: rspamd_hash
+    changed_when: false
+
+  - name: Configure Rspamd Web UI
+    ansible.builtin.copy:
+      dest: "/etc/rspamd/local.d/worker-controller.inc"
+      content: |
+        bind_socket = "0.0.0.0:11334";
+        password = "{{ rspamd_hash.stdout }}";
+      owner: _rspamd
+      group: _rspamd
+      mode: 0644
+    notify: restart_rspamd
+
+  - name: Apply Integration Setting(Redis Connection)
+    ansible.builtin.copy:
+      dest: "/etc/rspamd/local.d/redis.conf"
+      content: |
+        servers = "127.0.0.1:6379";
+      owner: _rspamd
+      group: _rspamd
+      mode: 0644
+    notify: restart_rspamd
+
+  - name: Apply specific filtering rules(Custom spam threshold)
+    ansible.builtin.copy:
+      dest: "/etc/rspamd/local.d/actions.conf"
+      content: |
+        reject = 15;
+        add_header = 6;
+        greylist = 4;
+      owner: _rspamd
+      group: _rspamd
+      mode: 0644
+    notify: restart_rspamd
+
+  - name: Test Rspamd configuration syntax
+    ansible.builtin.command: rspamadm configtest
+    register: config_check
+    changed_when: false
+    failed_when: "'error' in config_check.stderr or config_check.rc != 0"
+    notify: restart_rspamd
+
+  - name: Start and enable the services
+    ansible.builtin.service:
+      name: "{{ item }}"
+      state: started
+      enabled: true
+    loop:
+    - rspamd
+    - redis-server
+
+  - name: Get the VPS public IP
+    ansible.builtin.command: curl -s ipinfo.io
+    register: public_ip
+
+  - name: Get the Rspamd UI url(command line)
+    ansible.builtin.debug:
+      msg: "Dashboard link: http://{{ (public_ip.stdout | from_json).ip }}:11334"
+
+  handlers:
+  - name: restart_rspamd
+    ansible.builtin.service:
+      name: rspamd
+      state: restarted
